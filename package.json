@@ -1,0 +1,14 @@
+{
+  "name": "electric-audit-template",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Google Sheets Apps Script template for Electric Audit Reviews with dynamic rate blending",
+  "scripts": {
+    "test": "node tests/verify_calculations.js",
+    "clasp:login": "clasp login",
+    "clasp:create": "clasp create --type sheets --title \"Electric Audit Template\" --rootDir .",
+    "clasp:push": "clasp push",
+    "clasp:pull": "clasp pull",
+    "clasp:open": "clasp open"
+  }
+}

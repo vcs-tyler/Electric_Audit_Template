@@ -1,0 +1,95 @@
+# Palm View Electric Audit Template — Setup & User Guide
+
+This Google Sheets + Apps Script solution replaces all fragile spreadsheet formulas in the Palm View review workbook with deterministic JavaScript in [Code.gs](Code.gs), including automatic day-weighted rate blending per customer billing period, raw tariff net-of-WFFC adjustments, CARE/FERA credit logic, a `Blended Rates` audit trail, and multi-month `Summary` rollups.
+
+---
+
+## 1. Installation in Google Sheets
+
+### Deploying with `clasp` (Recommended)
+
+This repository is preconfigured for Google's [`clasp`](https://github.com/google/clasp) CLI. A `.claspignore` file ensures only `Code.gs` and `appsscript.json` are pushed to Google Apps Script (ignoring tests, docs, git files, and npm config).
+
+1. **Authenticate `clasp` (once per machine)**:
+   ```bash
+   clasp login
+   ```
+2. **Choose Option A or Option B**:
+   - **Option A — Link an existing Google Sheet's Apps Script**:
+     1. Open your Google Sheet → **Extensions → Apps Script → Project Settings** and copy the **Script ID**.
+     2. Copy `.clasp.json.example` to `.clasp.json` and replace `PASTE_YOUR_APPS_SCRIPT_ID_HERE` with your Script ID.
+     3. Push the code:
+        ```bash
+        clasp push
+        ```
+   - **Option B — Create a brand-new bound Google Sheet + Apps Script**:
+     ```bash
+     npm run clasp:create
+     clasp push
+     ```
+     *(Equivalent to `clasp create --type sheets --title "Electric Audit Template" --rootDir .` followed by `clasp push`.)*
+3. Reload the Google Sheet in your browser, then run **`Electric Audit → Setup / Initialize Template`** (or **`Load Sample Data (Palm View)`**).
+
+### Manual Copy/Paste Alternative
+
+1. Create a new blank Google Sheet (or open your target template spreadsheet).
+2. Open **Extensions → Apps Script**.
+3. Delete any starter `myFunction` code in `Code.gs`, paste the entire contents of [Code.gs](Code.gs), and click **Save** (`Ctrl+S`).
+4. Reload the Google Sheet tab in your browser. After a few seconds, a new **`Electric Audit`** menu appears in the top toolbar.
+5. Run **`Electric Audit → Setup / Initialize Template`** and grant script permissions when prompted.
+   - *(Optional)* To test immediately with representative Palm View data, run **`Electric Audit → Load Sample Data (Palm View)`**.
+
+---
+
+## 2. Tab Reference
+
+| Tab Name | Purpose | User Input vs. Auto-Generated |
+| :--- | :--- | :--- |
+| **`Summary`** | Multi-month Executive Summary comparing Property Billed, VCS Calculated, SM/MM usage, and recovery ratios, plus a `Total` row. | **Auto-generated** (do not edit manually) |
+| **`Customers`** | Customer meter reads, customer `Type`/`Code`, calculated tier allowances/charges, and comparison to Property Billing. | **Inputs**: `A:H` (and optional `AI`)<br>**Calculated**: `I:AH` and `AJ` |
+| **`Rates`** | Utility tariff schedules by `Rate Change Date` and `Type`, plus global parameters in `R1:S6`. Enter **raw** `DEL1–DEL3` rates. | **User input** |
+| **`Master Bills`** | Master meter bill month, total usage (`MM Usage`), and total utility charges (`Master Bill Expense`). | **User input** |
+| **`Property Billed`** | Monthly property-billed totals (`Space #` blank) or per-space property billing (`Space #` filled). | **User input** |
+| **`Blended Rates`** | Read-only audit log of every unique `(Month, Prev Date, Curr Date, Type, Code)` rate/blend used during the run. | **Auto-generated** |
+
+---
+
+## 3. Customer `Type` & `Code` Matrix
+
+In the **`Customers`** tab, column `C` (`Type`) and column `D` (`Code`) determine the rate schedule, medical baseline allowance, WFFC exemption, and discount:
+
+| `Type` (Col `C`) | `Code` (Col `D`) | Rate Schedule Used | Medical Baseline Added | WFFC Exempt? | Credit Discount Applied |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `Std` | *(blank)* | `Std` | `0` | No | None |
+| `Std` | `M` | `Std` | `1 × Med Base` (`16.5`) | No | None |
+| `Std` | `N` | `Std` | `2 × Med Base` (`33.0`) | No | None |
+| `Std` | `O` | `Std` | `3 × Med Base` (`49.5`) | No | None |
+| `Low` | *(blank)* | `Low` (CARE) | `0` | **Yes** | CARE (`32.5%`) |
+| `Low` | `M` | `Low` (CARE) | `1 × Med Base` (`16.5`) | **Yes** | CARE (`32.5%`) |
+| `Low` | `N` | `Low` (CARE) | `2 × Med Base` (`33.0`) | **Yes** | CARE (`32.5%`) |
+| `Low` | `O` | `Low` (CARE) | `3 × Med Base` (`49.5`) | **Yes** | CARE (`32.5%`) |
+| `Std` / `Low` | `F` | `Fera` | `0` | No | FERA (`18%`) |
+| `Std` / `Low` | `G` | `Fera` | `1 × Med Base` (`16.5`) | No | FERA (`18%`) |
+| `Std` / `Low` | `H` | `Fera` | `2 × Med Base` (`33.0`) | No | FERA (`18%`) |
+| `Std` / `Low` | `I` | `Fera` | `3 × Med Base` (`49.5`) | No | FERA (`18%`) |
+
+---
+
+## 4. Key Calculation Rules Implemented in Code
+
+1. **Dynamic Day-Weighted Rate Blending (No Manual Blend Rows)**:
+   - For each customer row, the script looks up the rate schedule active on `Prev Date` and splits `[Prev Date, Curr Date)` at any `Rate Change Date` falling strictly inside the period.
+   - Each segment's effective baseline (`BL + medMult × Med Base`) and net delivery rates (`DEL1–DEL3 Raw - WFFC`) are computed first, then day-weighted across segments and rounded to `5` decimals (configurable in `Rates!S5`).
+2. **Raw Delivery Rates (`DEL1–DEL3`)**:
+   - Enter raw utility tariff delivery rates in `Rates!D:F`. The script subtracts `WFFC` (`Rates!J`) automatically per rate schedule before blending.
+3. **PUCRF Handling & CARE/FERA Credit**:
+   - `PUCRF` (`Customers!AB`) is calculated and rounded to 2 decimals, **excluded from `Subtotal`** (since PUCRF is already embedded in the tier rates), and **subtracted inside the CARE/FERA credit formula**:
+     $$\text{Credit} = -\text{ROUND}\!\big(\text{Discount} \times (\text{Subtotal} - \text{PUCRF}),\; 2\big)$$
+   - Because `PUCRF` is removed before applying the discount, it passes through undiscounted in `Subtotal + Credit`.
+   - `Low` (CARE) accounts are exempt from `WFFC`; `Fera` accounts (`F`, `G`, `H`, `I`) pay `WFFC` and receive the `18%` discount.
+4. **Currency Rounding**:
+   - All dollar columns (`$ DelT1–3`, `$ UGT1–3`, `WFFC`, `PUCRF`, `Basic`, `Subtotal`, `Care/FERA Credit`, `CERS`, `UUT`, `Total`, and `Difference`) use Excel-compatible half-away-from-zero rounding to `2` decimals (`Rates!S6`).
+5. **Multi-Month `Summary` & `Property Billed`**:
+   - Enter any mix of billing months in `Customers`, `Master Bills`, and `Property Billed`.
+   - `Summary` generates one row per month in chronological order, pulls `Property Billed` from the `Property Billed` tab, sums `SM Usage` and `VCS Calculated` from `Customers`, and pulls `Master Bill Expense` and `MM Usage` from `Master Bills`.
+   - If `Property Billed` includes `Space #` values, the script also populates `Customers!AI` (`Property Billing`) and `Customers!AJ` (`Difference`) automatically for matching `(Month, Space #)` rows.
