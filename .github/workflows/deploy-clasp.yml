@@ -1,0 +1,48 @@
+name: Deploy to Google Apps Script
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run calculation verification tests
+        run: npm test
+
+      - name: Install clasp
+        run: npm install -g @google/clasp@3.4.1
+
+      - name: Configure clasp credentials and script ID
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$APPS_SCRIPT_ID" ]; then
+            echo "Missing required secret APPS_SCRIPT_ID or CLASPRC_JSON." >&2
+            exit 1
+          fi
+          printf '%s\n' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+          node -e 'const fs = require("fs"); fs.writeFileSync(".clasp.json", JSON.stringify({ scriptId: process.env.APPS_SCRIPT_ID.trim(), rootDir: "." }, null, 2));'
+
+      - name: Push to Google Apps Script
+        run: |
+          clasp status
+          clasp push --force
+
+      - name: Clean up credentials
+        if: always()
+        run: rm -f "$HOME/.clasprc.json" .clasp.json

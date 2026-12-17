@@ -39,6 +39,10 @@ This repository is preconfigured for Google's [`clasp`](https://github.com/googl
 5. Run **`Electric Audit → Setup / Initialize Template`** and grant script permissions when prompted.
    - *(Optional)* To test immediately with representative Palm View data, run **`Electric Audit → Load Sample Data (Palm View)`**.
 
+### Automated Deployment via GitHub Actions
+
+This repository includes [.github/workflows/deploy-clasp.yml](.github/workflows/deploy-clasp.yml). On every push to `main` (or when triggered manually from the **Actions** tab via **Run workflow**), GitHub Actions runs `npm test` and pushes `Code.gs` and `appsscript.json` to Google Apps Script using the `APPS_SCRIPT_ID` and `CLASPRC_JSON` repository secrets.
+
 ---
 
 ## 2. Tab Reference
