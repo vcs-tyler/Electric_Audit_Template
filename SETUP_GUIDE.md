@@ -65,17 +65,17 @@ In the **`Customers`** tab, column `C` (`Type`) and column `D` (`Code`) determin
 | `Type` (Col `C`) | `Code` (Col `D`) | Rate Schedule Used | Medical Baseline Added | WFFC Exempt? | Credit Discount Applied |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `Std` | *(blank)* | `Std` | `0` | No | None |
-| `Std` | `M` | `Std` | `1 × Med Base` (`16.5`) | No | None |
-| `Std` | `N` | `Std` | `2 × Med Base` (`33.0`) | No | None |
-| `Std` | `O` | `Std` | `3 × Med Base` (`49.5`) | No | None |
+| `Std` | `M` | `Std` | `1 × Med Base` (`16.5`) | **Yes** | None |
+| `Std` | `N` | `Std` | `2 × Med Base` (`33.0`) | **Yes** | None |
+| `Std` | `O` | `Std` | `3 × Med Base` (`49.5`) | **Yes** | None |
 | `Low` | *(blank)* | `Low` (CARE) | `0` | **Yes** | CARE (`32.5%`) |
 | `Low` | `M` | `Low` (CARE) | `1 × Med Base` (`16.5`) | **Yes** | CARE (`32.5%`) |
 | `Low` | `N` | `Low` (CARE) | `2 × Med Base` (`33.0`) | **Yes** | CARE (`32.5%`) |
 | `Low` | `O` | `Low` (CARE) | `3 × Med Base` (`49.5`) | **Yes** | CARE (`32.5%`) |
 | `Std` / `Low` | `F` | `Fera` | `0` | No | FERA (`18%`) |
-| `Std` / `Low` | `G` | `Fera` | `1 × Med Base` (`16.5`) | No | FERA (`18%`) |
-| `Std` / `Low` | `H` | `Fera` | `2 × Med Base` (`33.0`) | No | FERA (`18%`) |
-| `Std` / `Low` | `I` | `Fera` | `3 × Med Base` (`49.5`) | No | FERA (`18%`) |
+| `Std` / `Low` | `G` | `Fera` | `1 × Med Base` (`16.5`) | **Yes** | FERA (`18%`) |
+| `Std` / `Low` | `H` | `Fera` | `2 × Med Base` (`33.0`) | **Yes** | FERA (`18%`) |
+| `Std` / `Low` | `I` | `Fera` | `3 × Med Base` (`49.5`) | **Yes** | FERA (`18%`) |
 
 ---
 
@@ -90,7 +90,7 @@ In the **`Customers`** tab, column `C` (`Type`) and column `D` (`Code`) determin
    - `PUCRF` (`Customers!AB`) is calculated and rounded to 2 decimals, **excluded from `Subtotal`** (since PUCRF is already embedded in the tier rates), and **subtracted inside the CARE/FERA credit formula**:
      $$\text{Credit} = -\text{ROUND}\!\big(\text{Discount} \times (\text{Subtotal} - \text{PUCRF}),\; 2\big)$$
    - Because `PUCRF` is removed before applying the discount, it passes through undiscounted in `Subtotal + Credit`.
-   - `Low` (CARE) accounts are exempt from `WFFC`; `Fera` accounts (`F`, `G`, `H`, `I`) pay `WFFC` and receive the `18%` discount.
+   - `Low` (CARE) and all Medical Baseline codes (`M`, `N`, `O`, `G`, `H`, `I`) are exempt from `WFFC`; non-medical `Std` and `F` (FERA without medical baseline) pay `WFFC`. All FERA accounts (`F`, `G`, `H`, `I`) receive the `18%` discount.
 4. **Currency Rounding**:
    - All dollar columns (`$ DelT1–3`, `$ UGT1–3`, `WFFC`, `PUCRF`, `Basic`, `Subtotal`, `Care/FERA Credit`, `CERS`, `UUT`, `Total`, and `Difference`) use Excel-compatible half-away-from-zero rounding to `2` decimals (`Rates!S6`).
 5. **Multi-Month `Summary` & `Property Billed`**:

@@ -337,12 +337,47 @@ test('Low + M (Lo-Med, 800 kWh, 31d) uses 1x med base, WFFC exemption, and 32.5%
   assertClose(res.credit, roundExcel(-(0.325 * (expectedSub - 0.80)), 2));
 });
 
-test('FERA codes F, G, H, I include WFFC in Subtotal and apply 18% discount excluding PUCRF', () => {
+test('Std + M, N, O (Medical Baseline) are WFFC-exempt while Std without Code pays WFFC', () => {
   const prevDay = toUtcDayNumber('2026-09-30');
   const currDay = toUtcDayNumber('2026-10-31');
 
-  // Code F (0x med base, 550 kWh)
+  const profStd = resolveCustomerProfile('Std', '', 9);
+  assert.strictEqual(profStd.isWffcExempt, false);
+
+  const codes = ['M', 'N', 'O'];
+  for (let i = 0; i < codes.length; i++) {
+    const prof = resolveCustomerProfile('Std', codes[i], 10 + i);
+    assert.strictEqual(prof.isWffcExempt, true, `Std+${codes[i]} should be WFFC-exempt`);
+    const blended = computeBlendedRates(schedules, cfg, prevDay, currDay, prof);
+    const res = calculateCustomerRow(
+      { prevRd: 0, prevDay, currRd: 800, currDay, propertyBilling: '' },
+      blended,
+      prof,
+      cfg
+    );
+    assertClose(res.wffcCost, 4.73, 1e-9, `Std+${codes[i]} wffcCost`);
+    const expectedSub = roundExcel(
+      res.delT1Cost +
+        res.delT2Cost +
+        res.delT3Cost +
+        res.ugT1Cost +
+        res.ugT2Cost +
+        res.ugT3Cost +
+        res.basicCost,
+      2
+    );
+    assertClose(res.subtotal, expectedSub, 1e-9, `Std+${codes[i]} subtotal excludes WFFC`);
+    assert.strictEqual(res.credit, '');
+  }
+});
+
+test('FERA code F pays WFFC while medical FERA codes G, H, I are WFFC-exempt and all apply 18% discount excluding PUCRF', () => {
+  const prevDay = toUtcDayNumber('2026-09-30');
+  const currDay = toUtcDayNumber('2026-10-31');
+
+  // Code F (0x med base, 550 kWh) -> NOT WFFC-exempt
   const profF = resolveCustomerProfile('Std', 'F', 11);
+  assert.strictEqual(profF.isWffcExempt, false);
   const blF = computeBlendedRates(schedules, cfg, prevDay, currDay, profF);
   const resF = calculateCustomerRow(
     { prevRd: 0, prevDay, currRd: 550, currDay, propertyBilling: '' },
@@ -358,11 +393,12 @@ test('FERA codes F, G, H, I include WFFC in Subtotal and apply 18% discount excl
   // Credit = -0.18 * (215.06 - 0.55) = -38.6118 -> -38.61
   assertClose(resF.credit, -38.61);
 
-  // Codes G, H, I verify 1x, 2x, 3x med base allowances and 18% discount
+  // Codes G, H, I verify 1x, 2x, 3x med base allowances, WFFC exemption, and 18% discount
   const expectedAllowances = [708, 1220, 1731];
   const codes = ['G', 'H', 'I'];
   for (let i = 0; i < codes.length; i++) {
     const p = resolveCustomerProfile('Std', codes[i], 12 + i);
+    assert.strictEqual(p.isWffcExempt, true, `Code ${codes[i]} should be WFFC-exempt`);
     const bl = computeBlendedRates(schedules, cfg, prevDay, currDay, p);
     const r = calculateCustomerRow(
       { prevRd: 0, prevDay, currRd: 2000, currDay, propertyBilling: '' },
@@ -371,6 +407,17 @@ test('FERA codes F, G, H, I include WFFC in Subtotal and apply 18% discount excl
       cfg
     );
     assert.strictEqual(r.delT1Allws, expectedAllowances[i], `Code ${codes[i]} DelT1Allws`);
+    const expectedSub = roundExcel(
+      r.delT1Cost +
+        r.delT2Cost +
+        r.delT3Cost +
+        r.ugT1Cost +
+        r.ugT2Cost +
+        r.ugT3Cost +
+        r.basicCost,
+      2
+    );
+    assertClose(r.subtotal, expectedSub, 1e-9, `Code ${codes[i]} subtotal excludes WFFC`);
     assertClose(
       r.credit,
       roundExcel(-(0.18 * (r.subtotal - r.pucrfCost)), 2),

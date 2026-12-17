@@ -417,7 +417,7 @@ function resolveCustomerProfile(typeVal, codeVal, rowNum) {
       code: codeStr,
       rateType: 'Fera',
       medMult: feraMultMap[codeStr],
-      isWffcExempt: false,
+      isWffcExempt: feraMultMap[codeStr] > 0,
       hasDiscount: true
     };
   }
@@ -440,7 +440,7 @@ function resolveCustomerProfile(typeVal, codeVal, rowNum) {
         code: codeStr,
         rateType: 'Std',
         medMult: stdMultMap[codeStr],
-        isWffcExempt: false,
+        isWffcExempt: stdMultMap[codeStr] > 0,
         hasDiscount: false
       };
     }
@@ -761,7 +761,8 @@ function calculateCustomerRow(rowInput, blended, profile, config) {
   var basicCost = roundExcel(blended.basic * days, cDec);
 
   // PUCRF is NOT included in Subtotal because it is already embedded in tier rates;
-  // CARE (Low) is WFFC-exempt, whereas FERA is NOT WFFC-exempt.
+  // CARE (Low) and Medical Baseline (M, N, O, G, H, I) accounts are WFFC-exempt,
+  // while non-medical Std and non-medical Fera (F) accounts pay WFFC.
   var subtotal = roundExcel(
     delT1Cost +
       delT2Cost +
