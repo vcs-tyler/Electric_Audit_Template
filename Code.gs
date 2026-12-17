@@ -80,7 +80,6 @@ var CUSTOMERS_HEADERS = [
   '$ UGT2',
   '$ UGT3',
   'WFFC',
-  'PUCRF',
   'Basic',
   'Subtotal',
   'Care/FERA Credit',
@@ -756,13 +755,13 @@ function calculateCustomerRow(rowInput, blended, profile, config) {
   var ugT2Cost = roundExcel(blended.ug2 * ugT2Usg, cDec);
   var ugT3Cost = roundExcel(blended.ug3 * ugT3Usg, cDec);
 
-  var wffcCost = roundExcel(blended.wffc * usg, cDec);
+  var wffcCost = profile.isWffcExempt ? 0 : roundExcel(blended.wffc * usg, cDec);
   var pucrfCost = roundExcel(blended.pucrf * usg, cDec);
   var basicCost = roundExcel(blended.basic * days, cDec);
 
-  // PUCRF is NOT included in Subtotal because it is already embedded in tier rates;
-  // CARE (Low) and Medical Baseline (M, N, O, G, H, I) accounts are WFFC-exempt,
-  // while non-medical Std and non-medical Fera (F) accounts pay WFFC.
+  // PUCRF is calculated in the background and NOT included in Subtotal because it is
+  // already embedded in tier rates; CARE (Low) and Medical Baseline (M, N, O, G, H, I)
+  // accounts are WFFC-exempt ($0.00), while non-medical Std and Fera (F) accounts pay WFFC.
   var subtotal = roundExcel(
     delT1Cost +
       delT2Cost +
@@ -770,7 +769,7 @@ function calculateCustomerRow(rowInput, blended, profile, config) {
       ugT1Cost +
       ugT2Cost +
       ugT3Cost +
-      (profile.isWffcExempt ? 0 : wffcCost) +
+      wffcCost +
       basicCost,
     cDec
   );
@@ -906,9 +905,9 @@ function processWorkbookData(input) {
   var customerRows = input.customerRows || [];
   var cDec = config.currencyDecimals;
 
-  var calcBlockIAh = []; // Columns I:AH (26 cols)
-  var colAiOut = [];     // Column AI (1 col)
-  var colAjOut = [];     // Column AJ (1 col)
+  var customersCalc = [];            // Columns I:AG (25 cols)
+  var customersPropertyBilling = []; // Column AH (1 col)
+  var customersDifference = [];      // Column AI (1 col)
 
   var blendCache = {};
   var blendedAuditRecords = [];
@@ -936,9 +935,9 @@ function processWorkbookData(input) {
     var rowNum = i + 2;
 
     if (!row || isRowEmpty(row, 8)) {
-      calcBlockIAh.push(createBlankArray(26));
-      colAiOut.push([row && row[34] !== undefined ? row[34] : '']);
-      colAjOut.push(['']);
+      customersCalc.push(createBlankArray(25));
+      customersPropertyBilling.push([row && row[33] !== undefined ? row[33] : '']);
+      customersDifference.push(['']);
       continue;
     }
 
@@ -967,12 +966,12 @@ function processWorkbookData(input) {
       );
     }
 
-    var existingAi = row.length > 34 ? row[34] : '';
+    var existingPropBilling = row.length > 33 ? row[33] : '';
     var spaceComposite = spaceKey !== '' ? monthInfo.label + '||' + spaceKey : '';
     var propBillingVal =
       spaceComposite && Object.prototype.hasOwnProperty.call(propAgg.spaceTotals, spaceComposite)
         ? propAgg.spaceTotals[spaceComposite]
-        : toOptionalNumber(existingAi);
+        : toOptionalNumber(existingPropBilling);
 
     var cacheKey = [
       monthInfo.label,
@@ -1009,7 +1008,7 @@ function processWorkbookData(input) {
       config
     );
 
-    calcBlockIAh.push([
+    customersCalc.push([
       res.days,
       res.usg,
       res.delT1Allws,
@@ -1029,7 +1028,6 @@ function processWorkbookData(input) {
       res.ugT2Cost,
       res.ugT3Cost,
       res.wffcCost,
-      res.pucrfCost,
       res.basicCost,
       res.subtotal,
       res.credit,
@@ -1038,8 +1036,8 @@ function processWorkbookData(input) {
       res.total
     ]);
 
-    colAiOut.push([res.propertyBilling]);
-    colAjOut.push([res.difference]);
+    customersPropertyBilling.push([res.propertyBilling]);
+    customersDifference.push([res.difference]);
 
     custTotalsByMonth[monthInfo.label] = (custTotalsByMonth[monthInfo.label] || 0) + res.total;
     custUsageByMonth[monthInfo.label] = (custUsageByMonth[monthInfo.label] || 0) + res.usg;
@@ -1157,9 +1155,9 @@ function processWorkbookData(input) {
     config: config,
     calculatedCustomerCount: calculatedCustomerCount,
     monthCount: monthList.length,
-    customersIAh: calcBlockIAh,
-    customersAi: colAiOut,
-    customersAj: colAjOut,
+    customersCalc: customersCalc,
+    customersPropertyBilling: customersPropertyBilling,
+    customersDifference: customersDifference,
     blendedRows: blendedRowsOut,
     summaryRows: summaryRowsOut
   };
@@ -1267,7 +1265,7 @@ function runAllCalculations() {
     var configRows = ratesSheet.getRange(2, 18, 6, 2).getValues();
 
     var custLastRow = customersSheet.getLastRow();
-    var customerRows = custLastRow > 1 ? customersSheet.getRange(2, 1, custLastRow - 1, 36).getValues() : [];
+    var customerRows = custLastRow > 1 ? customersSheet.getRange(2, 1, custLastRow - 1, CUSTOMERS_HEADERS.length).getValues() : [];
 
     var masterLastRow = masterSheet.getLastRow();
     var masterBillRows = masterLastRow > 1 ? masterSheet.getRange(2, 1, masterLastRow - 1, 6).getValues() : [];
@@ -1286,9 +1284,9 @@ function runAllCalculations() {
     // Write calculated Customers blocks in batch.
     if (customerRows.length > 0) {
       var numCustRows = customerRows.length;
-      customersSheet.getRange(2, 9, numCustRows, 26).setValues(result.customersIAh);
-      customersSheet.getRange(2, 35, numCustRows, 1).setValues(result.customersAi);
-      customersSheet.getRange(2, 36, numCustRows, 1).setValues(result.customersAj);
+      customersSheet.getRange(2, 9, numCustRows, 25).setValues(result.customersCalc);
+      customersSheet.getRange(2, 34, numCustRows, 1).setValues(result.customersPropertyBilling);
+      customersSheet.getRange(2, 35, numCustRows, 1).setValues(result.customersDifference);
 
       applyCustomerRowFormats_(customersSheet, numCustRows);
     }
@@ -1339,7 +1337,7 @@ function loadSampleData() {
   var propSheet = ss.getSheetByName(SHEET_NAMES.PROPERTY_BILLED);
 
   clearBodyRows_(ratesSheet, 16);
-  clearBodyRows_(customersSheet, 36);
+  clearBodyRows_(customersSheet, Math.max(customersSheet.getLastColumn(), CUSTOMERS_HEADERS.length));
   clearBodyRows_(masterSheet, 6);
   clearBodyRows_(propSheet, 4);
 
@@ -1458,14 +1456,20 @@ function formatSummarySkeleton_(sheet) {
 }
 
 function formatCustomersSkeleton_(sheet) {
+  if (sheet.getLastColumn() > CUSTOMERS_HEADERS.length) {
+    sheet
+      .getRange(1, CUSTOMERS_HEADERS.length + 1, sheet.getMaxRows(), sheet.getLastColumn() - CUSTOMERS_HEADERS.length)
+      .clear();
+  }
+
   var headerRange = sheet.getRange(1, 1, 1, CUSTOMERS_HEADERS.length);
   headerRange.setValues([CUSTOMERS_HEADERS]);
 
-  // Input headers (A:H, AI) in slate blue; calculated headers (I:AH, AJ) in dark navy.
+  // Input headers (A:H, AH) in slate blue; calculated headers (I:AG, AI) in dark navy.
   styleHeaderRow_(sheet.getRange(1, 1, 1, 8), '#2F5597', '#FFFFFF');
-  styleHeaderRow_(sheet.getRange(1, 9, 1, 26), '#1B365D', '#FFFFFF');
-  styleHeaderRow_(sheet.getRange(1, 35, 1, 1), '#2F5597', '#FFFFFF');
-  styleHeaderRow_(sheet.getRange(1, 36, 1, 1), '#1B365D', '#FFFFFF');
+  styleHeaderRow_(sheet.getRange(1, 9, 1, 25), '#1B365D', '#FFFFFF');
+  styleHeaderRow_(sheet.getRange(1, 34, 1, 1), '#2F5597', '#FFFFFF');
+  styleHeaderRow_(sheet.getRange(1, 35, 1, 1), '#1B365D', '#FFFFFF');
 
   sheet.setRowHeight(1, 28);
   sheet.setFrozenRows(1);
@@ -1494,7 +1498,7 @@ function applyCustomerRowFormats_(sheet, numRows) {
   sheet.getRange(2, 9, numRows, 7).setNumberFormat('#,##0');
   sheet.getRange(2, 16, numRows, 3).setNumberFormat('$#,##0.00');
   sheet.getRange(2, 19, numRows, 5).setNumberFormat('#,##0');
-  sheet.getRange(2, 24, numRows, 13).setNumberFormat('$#,##0.00');
+  sheet.getRange(2, 24, numRows, 12).setNumberFormat('$#,##0.00');
 }
 
 function formatRatesSkeleton_(sheet) {

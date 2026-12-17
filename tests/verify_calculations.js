@@ -31,6 +31,7 @@ vm.createContext(sandbox);
 vm.runInContext(codeSource, sandbox, { filename: 'Code.gs' });
 
 const {
+  CUSTOMERS_HEADERS,
   roundExcel,
   toUtcDayNumber,
   formatIsoDate,
@@ -296,7 +297,7 @@ test('Customer Row 9 (Low/CARE, 550 kWh, 31d) applies WFFC exemption and PUCRF c
   assertClose(res.delT2Cost, 97.20);
   assertClose(res.ugT1Cost, 22.20);
   assertClose(res.ugT2Cost, 39.79);
-  assertClose(res.wffcCost, 3.25);
+  assertClose(res.wffcCost, 0);
   assertClose(res.pucrfCost, 0.55);
   assertClose(res.basicCost, 9.98);
   assertClose(res.subtotal, 205.42);
@@ -326,7 +327,7 @@ test('Low + M (Lo-Med, 800 kWh, 31d) uses 1x med base, WFFC exemption, and 32.5%
   assertClose(res.delT2Cost, roundExcel(0.27535 * 92, 2));
   assertClose(res.ugT1Cost, roundExcel(0.11271 * 708, 2));
   assertClose(res.ugT2Cost, roundExcel(0.11271 * 92, 2));
-  assertClose(res.wffcCost, 4.73);
+  assertClose(res.wffcCost, 0);
   assertClose(res.pucrfCost, 0.80);
   assertClose(res.basicCost, 9.98);
   const expectedSub = roundExcel(
@@ -355,7 +356,7 @@ test('Std + M, N, O (Medical Baseline) are WFFC-exempt while Std without Code pa
       prof,
       cfg
     );
-    assertClose(res.wffcCost, 4.73, 1e-9, `Std+${codes[i]} wffcCost`);
+    assertClose(res.wffcCost, 0, 1e-9, `Std+${codes[i]} wffcCost`);
     const expectedSub = roundExcel(
       res.delT1Cost +
         res.delT2Cost +
@@ -407,6 +408,7 @@ test('FERA code F pays WFFC while medical FERA codes G, H, I are WFFC-exempt and
       cfg
     );
     assert.strictEqual(r.delT1Allws, expectedAllowances[i], `Code ${codes[i]} DelT1Allws`);
+    assertClose(r.wffcCost, 0, 1e-9, `Code ${codes[i]} wffcCost`);
     const expectedSub = roundExcel(
       r.delT1Cost +
         r.delT2Cost +
@@ -451,14 +453,17 @@ test('processWorkbookData aggregates multi-month Summary chronologically and map
     ]
   });
 
+  assert.strictEqual(CUSTOMERS_HEADERS.length, 35);
+  assert.strictEqual(CUSTOMERS_HEADERS.indexOf('PUCRF'), -1);
   assert.strictEqual(out.calculatedCustomerCount, 4);
   assert.strictEqual(out.monthCount, 3);
+  assert.strictEqual(out.customersCalc[0].length, 25);
 
-  // Per-space Property Billing populated in Customers AI for Nov-2026 Space 1 & Space 8
-  assertClose(out.customersAi[1][0], 37.57);
-  assertClose(out.customersAi[2][0], 190.65);
-  assertClose(out.customersAj[1][0], roundExcel(51.60 - 37.57, 2));
-  assertClose(out.customersAj[2][0], roundExcel(148.73 - 190.65, 2));
+  // Per-space Property Billing populated in Customers AH and Difference in AI for Nov-2026 Space 1 & Space 8
+  assertClose(out.customersPropertyBilling[1][0], 37.57);
+  assertClose(out.customersPropertyBilling[2][0], 190.65);
+  assertClose(out.customersDifference[1][0], roundExcel(51.60 - 37.57, 2));
+  assertClose(out.customersDifference[2][0], roundExcel(148.73 - 190.65, 2));
 
   // Chronological order: Nov-2026, Dec-2026, Jan-2027, Total
   assert.strictEqual(out.summaryRows.length, 4);

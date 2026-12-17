@@ -50,7 +50,7 @@ This repository includes [.github/workflows/deploy-clasp.yml](.github/workflows/
 | Tab Name | Purpose | User Input vs. Auto-Generated |
 | :--- | :--- | :--- |
 | **`Summary`** | Multi-month Executive Summary comparing Property Billed, VCS Calculated, SM/MM usage, and recovery ratios, plus a `Total` row. | **Auto-generated** (do not edit manually) |
-| **`Customers`** | Customer meter reads, customer `Type`/`Code`, calculated tier allowances/charges, and comparison to Property Billing. | **Inputs**: `A:H` (and optional `AI`)<br>**Calculated**: `I:AH` and `AJ` |
+| **`Customers`** | Customer meter reads, customer `Type`/`Code`, calculated tier allowances/charges, and comparison to Property Billing. | **Inputs**: `A:H` (and optional `AH`)<br>**Calculated**: `I:AG` and `AI` |
 | **`Rates`** | Utility tariff schedules by `Rate Change Date` and `Type`, plus global parameters in `R1:S6`. Enter **raw** `DEL1–DEL3` rates. | **User input** |
 | **`Master Bills`** | Master meter bill month, total usage (`MM Usage`), and total utility charges (`Master Bill Expense`). | **User input** |
 | **`Property Billed`** | Monthly property-billed totals (`Space #` blank) or per-space property billing (`Space #` filled). | **User input** |
@@ -87,13 +87,13 @@ In the **`Customers`** tab, column `C` (`Type`) and column `D` (`Code`) determin
 2. **Raw Delivery Rates (`DEL1–DEL3`)**:
    - Enter raw utility tariff delivery rates in `Rates!D:F`. The script subtracts `WFFC` (`Rates!J`) automatically per rate schedule before blending.
 3. **PUCRF Handling & CARE/FERA Credit**:
-   - `PUCRF` (`Customers!AB`) is calculated and rounded to 2 decimals, **excluded from `Subtotal`** (since PUCRF is already embedded in the tier rates), and **subtracted inside the CARE/FERA credit formula**:
+   - `PUCRF` is calculated in the background (not displayed as a visible column in `Customers`), **excluded from `Subtotal`** (since PUCRF is already embedded in the tier rates), and **subtracted inside the CARE/FERA credit formula**:
      $$\text{Credit} = -\text{ROUND}\!\big(\text{Discount} \times (\text{Subtotal} - \text{PUCRF}),\; 2\big)$$
    - Because `PUCRF` is removed before applying the discount, it passes through undiscounted in `Subtotal + Credit`.
-   - `Low` (CARE) and all Medical Baseline codes (`M`, `N`, `O`, `G`, `H`, `I`) are exempt from `WFFC`; non-medical `Std` and `F` (FERA without medical baseline) pay `WFFC`. All FERA accounts (`F`, `G`, `H`, `I`) receive the `18%` discount.
+   - `Low` (CARE) and all Medical Baseline codes (`M`, `N`, `O`, `G`, `H`, `I`) are exempt from `WFFC` and populate `$0.00` in the `WFFC` column; non-medical `Std` and `F` (FERA without medical baseline) pay `WFFC`. All FERA accounts (`F`, `G`, `H`, `I`) receive the `18%` discount.
 4. **Currency Rounding**:
    - All dollar columns (`$ DelT1–3`, `$ UGT1–3`, `WFFC`, `PUCRF`, `Basic`, `Subtotal`, `Care/FERA Credit`, `CERS`, `UUT`, `Total`, and `Difference`) use Excel-compatible half-away-from-zero rounding to `2` decimals (`Rates!S6`).
 5. **Multi-Month `Summary` & `Property Billed`**:
    - Enter any mix of billing months in `Customers`, `Master Bills`, and `Property Billed`.
    - `Summary` generates one row per month in chronological order, pulls `Property Billed` from the `Property Billed` tab, sums `SM Usage` and `VCS Calculated` from `Customers`, and pulls `Master Bill Expense` and `MM Usage` from `Master Bills`.
-   - If `Property Billed` includes `Space #` values, the script also populates `Customers!AI` (`Property Billing`) and `Customers!AJ` (`Difference`) automatically for matching `(Month, Space #)` rows.
+   - If `Property Billed` includes `Space #` values, the script also populates `Customers!AH` (`Property Billing`) and `Customers!AI` (`Difference`) automatically for matching `(Month, Space #)` rows.
