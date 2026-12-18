@@ -279,12 +279,13 @@ test('Customer Row 2 (Std, 78 kWh, 31d) matches expected Tier 1 calculations', (
 
   assert.strictEqual(res.days, 31);
   assert.strictEqual(res.usg, 78);
-  assert.strictEqual(res.delT1Allws, 197);
-  assert.strictEqual(res.delT1Usg, 78);
-  assert.strictEqual(res.delT2Usg, 0);
-  assert.strictEqual(res.delT3Usg, 0);
+  assert.strictEqual(res.t1Allws, 197);
+  assert.strictEqual(res.t1Usg, 78);
+  assert.strictEqual(res.t2Usg, 0);
+  assert.strictEqual(res.t3Usg, 0);
   assertClose(res.delT1Cost, 14.81);
-  assertClose(res.ugT1Cost, 8.79);
+  assert.strictEqual(res.ugUsg, 78);
+  assertClose(res.ugCost, 8.79);
   assertClose(res.pucrfCost, 0.08);
   assertClose(res.basicCost, 24.61);
   assertClose(res.subtotal, 48.21);
@@ -308,15 +309,14 @@ test('Customer Row 20 (Std, 935 kWh, 31d) calculates all 3 tiers accurately', ()
   );
 
   assert.strictEqual(res.usg, 935);
-  assert.strictEqual(res.delT1Usg, 197);
-  assert.strictEqual(res.delT2Usg, 591);
-  assert.strictEqual(res.delT3Usg, 147);
+  assert.strictEqual(res.t1Usg, 197);
+  assert.strictEqual(res.t2Usg, 591);
+  assert.strictEqual(res.t3Usg, 147);
   assertClose(res.delT1Cost, 37.42);
   assertClose(res.delT2Cost, 166.22);
   assertClose(res.delT3Cost, 41.35);
-  assertClose(res.ugT1Cost, 22.20);
-  assertClose(res.ugT2Cost, 66.61);
-  assertClose(res.ugT3Cost, 16.57);
+  assert.strictEqual(res.ugUsg, 935);
+  assertClose(res.ugCost, 105.38);
   assertClose(res.pucrfCost, 0.94);
   assertClose(res.basicCost, 24.61);
   assertClose(res.subtotal, 374.98);
@@ -340,8 +340,8 @@ test('Customer Row 9 (Low/CARE, 550 kWh, 31d) applies WFFC exemption and PUCRF c
 
   assertClose(res.delT1Cost, 36.25);
   assertClose(res.delT2Cost, 97.20);
-  assertClose(res.ugT1Cost, 22.20);
-  assertClose(res.ugT2Cost, 39.79);
+  assert.strictEqual(res.ugUsg, 550);
+  assertClose(res.ugCost, 61.99);
   assertClose(res.pucrfCost, 0.55);
   assertClose(res.basicCost, 9.98);
   assertClose(res.subtotal, 205.42);
@@ -364,17 +364,17 @@ test('Low + M (Lo-Med, 800 kWh, 31d) uses 1x med base, WFFC exemption, and 32.5%
   );
 
   // round(22.84839 * 31, 0) = 708
-  assert.strictEqual(res.delT1Allws, 708);
-  assert.strictEqual(res.delT1Usg, 708);
-  assert.strictEqual(res.delT2Usg, 92);
+  assert.strictEqual(res.t1Allws, 708);
+  assert.strictEqual(res.t1Usg, 708);
+  assert.strictEqual(res.t2Usg, 92);
   assertClose(res.delT1Cost, roundExcel(0.18402 * 708, 2));
   assertClose(res.delT2Cost, roundExcel(0.27535 * 92, 2));
-  assertClose(res.ugT1Cost, roundExcel(0.11271 * 708, 2));
-  assertClose(res.ugT2Cost, roundExcel(0.11271 * 92, 2));
+  assert.strictEqual(res.ugUsg, 800);
+  assertClose(res.ugCost, roundExcel(0.11271 * 800, 2));
   assertClose(res.pucrfCost, 0.80);
   assertClose(res.basicCost, 9.98);
   const expectedSub = roundExcel(
-    res.delT1Cost + res.delT2Cost + res.ugT1Cost + res.ugT2Cost + res.basicCost,
+    res.delT1Cost + res.delT2Cost + res.ugCost + res.basicCost,
     2
   );
   assertClose(res.subtotal, expectedSub);
@@ -405,9 +405,7 @@ test('Std + M, N, O (Medical Baseline) are WFFC-exempt while Std without Code pa
       res.delT1Cost +
         res.delT2Cost +
         res.delT3Cost +
-        res.ugT1Cost +
-        res.ugT2Cost +
-        res.ugT3Cost +
+        res.ugCost +
         res.basicCost,
       2
     );
@@ -454,14 +452,12 @@ test('FERA code F pays WFFC while medical FERA codes G, H, I are WFFC-exempt and
       p,
       cfg
     );
-    assert.strictEqual(r.delT1Allws, expectedAllowances[i], `Code ${codes[i]} DelT1Allws`);
+    assert.strictEqual(r.t1Allws, expectedAllowances[i], `Code ${codes[i]} t1Allws`);
     const expectedSub = roundExcel(
       r.delT1Cost +
         r.delT2Cost +
         r.delT3Cost +
-        r.ugT1Cost +
-        r.ugT2Cost +
-        r.ugT3Cost +
+        r.ugCost +
         r.basicCost,
       2
     );
@@ -473,6 +469,16 @@ test('FERA code F pays WFFC while medical FERA codes G, H, I are WFFC-exempt and
       `Code ${codes[i]} credit`
     );
   }
+  // Tiered UG fallback when UG1 != UG2
+  const tieredBl = Object.assign({}, blF, { ug1: 0.10, ug2: 0.20, ug3: 0.30 });
+  const resTieredUg = calculateCustomerRow(
+    { prevRd: 0, prevDay, currRd: 935, currDay, propertyBilling: '' },
+    tieredBl,
+    profF,
+    cfg
+  );
+  // T1=197, T2=591, T3=147 -> 19.70 + 118.20 + 44.10 = 182.00
+  assertClose(resTieredUg.ugCost, 182.00);
 });
 
 // 7. Multi-month Summary aggregation (both monthly-total and per-space Property Billed)
@@ -499,16 +505,32 @@ test('processWorkbookData aggregates multi-month Summary chronologically and map
     ]
   });
 
-  assert.strictEqual(CUSTOMERS_HEADERS.length, 34);
-  assert.strictEqual(CUSTOMERS_HEADERS.indexOf('WFFC'), -1);
-  assert.strictEqual(CUSTOMERS_HEADERS.indexOf('PUCRF'), -1);
+  assert.strictEqual(CUSTOMERS_HEADERS.length, 26);
+  assert.deepStrictEqual(Array.from(CUSTOMERS_HEADERS.slice(8, 24)), [
+    'Days',
+    'Usg',
+    'T1 Usg',
+    '$ DelT1',
+    'T2 Usg',
+    '$ DelT2',
+    'T3 Usg',
+    '$ DelT3',
+    'UG Usg',
+    '$ UG',
+    'Basic',
+    'Subtotal',
+    'Care/FERA Credit',
+    'CERS',
+    'UUT',
+    'Total'
+  ]);
   assert.strictEqual(BLENDED_RATES_HEADERS.length, 21);
   assert.strictEqual(out.calculatedCustomerCount, 4);
   assert.strictEqual(out.monthCount, 3);
-  assert.strictEqual(out.customersCalc[0].length, 24);
+  assert.strictEqual(out.customersCalc[0].length, 16);
   assert.strictEqual(out.blendedRows[0].length, 21);
 
-  // Per-space Property Billing populated in Customers AG and Difference in AH for Nov-2026 Space 1 & Space 8
+  // Per-space Property Billing populated in Customers Y and Difference in Z for Nov-2026 Space 1 & Space 8
   assertClose(out.customersPropertyBilling[1][0], 37.57);
   assertClose(out.customersPropertyBilling[2][0], 190.65);
   assertClose(out.customersDifference[1][0], roundExcel(51.60 - 37.57, 2));
