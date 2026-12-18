@@ -32,6 +32,7 @@ vm.runInContext(codeSource, sandbox, { filename: 'Code.gs' });
 
 const {
   CUSTOMERS_HEADERS,
+  BLENDED_RATES_HEADERS,
   roundExcel,
   toUtcDayNumber,
   formatIsoDate,
@@ -137,11 +138,12 @@ test('Palm View blended rates match workbook values and fix legacy BLMed BASIC b
 
   const std = computeBlendedRates(schedules, cfg, prevDay, currDay, resolveCustomerProfile('Std', '', 2));
   assert.strictEqual(std.days, 31);
+  assert.strictEqual(std.isWffcExempt, false);
   assert.strictEqual(std.scheduleLabel, 'Blended: 2026-06-01 (1d) + 2026-10-01 (30d)');
   assertClose(std.effectiveBL, 6.34839, 1e-9, 'Std BL');
-  assertClose(std.netDel1, 0.18402, 1e-9, 'Std DEL1');
-  assertClose(std.netDel2, 0.27535, 1e-9, 'Std DEL2');
-  assertClose(std.netDel3, 0.27535, 1e-9, 'Std DEL3');
+  assertClose(std.del1, 0.18993, 1e-9, 'Std Raw DEL1');
+  assertClose(std.del2, 0.28126, 1e-9, 'Std Raw DEL2');
+  assertClose(std.del3, 0.28126, 1e-9, 'Std Raw DEL3');
   assertClose(std.ug1, 0.11271, 1e-9, 'Std UG1');
   assertClose(std.ug2, 0.11271, 1e-9, 'Std UG2');
   assertClose(std.ug3, 0.11271, 1e-9, 'Std UG3');
@@ -153,18 +155,30 @@ test('Palm View blended rates match workbook values and fix legacy BLMed BASIC b
   assertClose(std.uut, 0.07, 1e-9, 'Std UUT');
 
   const low = computeBlendedRates(schedules, cfg, prevDay, currDay, resolveCustomerProfile('Low', '', 3));
+  assert.strictEqual(low.isWffcExempt, true);
+  assertClose(low.del1, 0.18402, 1e-9, 'Low Net DEL1');
+  assertClose(low.del2, 0.27535, 1e-9, 'Low Net DEL2');
+  assertClose(low.del3, 0.27535, 1e-9, 'Low Net DEL3');
+  assertClose(low.wffc, 0, 1e-9, 'Low WFFC');
   assertClose(low.basic, 0.32187, 1e-9, 'Low BASIC');
   assertClose(low.discount, 0.325, 1e-9, 'Low Discount');
 
   const stdM = computeBlendedRates(schedules, cfg, prevDay, currDay, resolveCustomerProfile('Std', 'M', 4));
+  assert.strictEqual(stdM.isWffcExempt, true);
   assertClose(stdM.effectiveBL, 22.84839, 1e-9, 'Std+M BL');
+  assertClose(stdM.del1, 0.18402, 1e-9, 'Std+M Net DEL1');
+  assertClose(stdM.wffc, 0, 1e-9, 'Std+M WFFC');
   assertClose(stdM.basic, 0.794, 1e-9, 'Std+M BASIC (fixed)');
 
   const stdN = computeBlendedRates(schedules, cfg, prevDay, currDay, resolveCustomerProfile('Std', 'N', 5));
   assertClose(stdN.effectiveBL, 39.34839, 1e-9, 'Std+N BL');
+  assertClose(stdN.del1, 0.18402, 1e-9, 'Std+N Net DEL1');
+  assertClose(stdN.wffc, 0, 1e-9, 'Std+N WFFC');
 
   const stdO = computeBlendedRates(schedules, cfg, prevDay, currDay, resolveCustomerProfile('Std', 'O', 6));
   assertClose(stdO.effectiveBL, 55.84839, 1e-9, 'Std+O BL');
+  assertClose(stdO.del1, 0.18402, 1e-9, 'Std+O Net DEL1');
+  assertClose(stdO.wffc, 0, 1e-9, 'Std+O WFFC');
 
   const codes = ['F', 'G', 'H', 'I'];
   for (let i = 0; i < codes.length; i++) {
@@ -172,6 +186,15 @@ test('Palm View blended rates match workbook values and fix legacy BLMed BASIC b
     assertClose(fera.basic, 0.528, 1e-9, `${codes[i]} BASIC`);
     assertClose(fera.discount, 0.18, 1e-9, `${codes[i]} Discount`);
     assertClose(fera.effectiveBL, roundExcel(6.34839 + i * 16.5, 5), 1e-9, `${codes[i]} BL`);
+    if (codes[i] === 'F') {
+      assert.strictEqual(fera.isWffcExempt, false);
+      assertClose(fera.del1, 0.18993, 1e-9, 'F Raw DEL1');
+      assertClose(fera.wffc, 0.00591, 1e-9, 'F WFFC');
+    } else {
+      assert.strictEqual(fera.isWffcExempt, true);
+      assertClose(fera.del1, 0.18402, 1e-9, `${codes[i]} Net DEL1`);
+      assertClose(fera.wffc, 0, 1e-9, `${codes[i]} WFFC`);
+    }
   }
 });
 
@@ -183,6 +206,7 @@ test('computeBlendedRates supports 2 mid-period rate changes and single-schedule
     ['2026-01-16', 'Std', 30, 0.31, 0.41, 0.51, 0.3, 0.3, 0.3, 0.01, 0.001, 0.002, 1.1, 0, 0.05, '']
   ]);
   const prof = resolveCustomerProfile('Std', '', 2);
+  const profMed = resolveCustomerProfile('Std', 'M', 3);
 
   // 5d at Rate A (Jan 1-5) + 10d at Rate B (Jan 6-15) + 15d at Rate C (Jan 16-30) = 30d
   const multi = computeBlendedRates(
@@ -199,10 +223,22 @@ test('computeBlendedRates supports 2 mid-period rate changes and single-schedule
   );
   // (5*10 + 10*20 + 15*30) / 30 = 700 / 30 = 23.33333
   assertClose(multi.effectiveBL, 23.33333, 1e-9, 'Multi BL');
-  // Net DEL1 = 0.10, 0.20, 0.30 -> (5*0.1 + 10*0.2 + 15*0.3)/30 = 0.23333
-  assertClose(multi.netDel1, 0.23333, 1e-9, 'Multi NetDEL1');
+  // Non-exempt Raw DEL1 = 0.11, 0.21, 0.31 -> (5*0.11 + 10*0.21 + 15*0.31)/30 = 0.24333
+  assertClose(multi.del1, 0.24333, 1e-9, 'Multi Raw DEL1');
+  assertClose(multi.wffc, 0.01, 1e-9, 'Multi WFFC');
   // BASIC = (5*0.5 + 10*0.8 + 15*1.1)/30 = 27 / 30 = 0.9
   assertClose(multi.basic, 0.9, 1e-9, 'Multi BASIC');
+
+  // Exempt (Std+M) Net DEL1 = 0.10, 0.20, 0.30 -> 0.23333, WFFC = 0
+  const multiMed = computeBlendedRates(
+    multiRates,
+    cfg,
+    toUtcDayNumber('2026-01-01'),
+    toUtcDayNumber('2026-01-31'),
+    profMed
+  );
+  assertClose(multiMed.del1, 0.23333, 1e-9, 'Multi Net DEL1');
+  assertClose(multiMed.wffc, 0, 1e-9, 'Multi Exempt WFFC');
 
   // Single-rate period: 2026-10-31 to 2026-11-30 using Palm View schedules (only 2026-10-01 active)
   const single = computeBlendedRates(
@@ -214,7 +250,18 @@ test('computeBlendedRates supports 2 mid-period rate changes and single-schedule
   );
   assert.strictEqual(single.scheduleLabel, 'Single (2026-10-01)');
   assertClose(single.effectiveBL, 5.7, 1e-9, 'Single BL');
-  assertClose(single.netDel1, 0.1842, 1e-9, 'Single DEL1');
+  assertClose(single.del1, 0.19011, 1e-9, 'Single Raw DEL1');
+  assertClose(single.wffc, 0.00591, 1e-9, 'Single WFFC');
+
+  const singleLow = computeBlendedRates(
+    schedules,
+    cfg,
+    toUtcDayNumber('2026-10-31'),
+    toUtcDayNumber('2026-11-30'),
+    resolveCustomerProfile('Low', '', 4)
+  );
+  assertClose(singleLow.del1, 0.1842, 1e-9, 'Single Net DEL1');
+  assertClose(singleLow.wffc, 0, 1e-9, 'Single Exempt WFFC');
 });
 
 // 6. Customer row calculations
@@ -236,9 +283,8 @@ test('Customer Row 2 (Std, 78 kWh, 31d) matches expected Tier 1 calculations', (
   assert.strictEqual(res.delT1Usg, 78);
   assert.strictEqual(res.delT2Usg, 0);
   assert.strictEqual(res.delT3Usg, 0);
-  assertClose(res.delT1Cost, 14.35);
+  assertClose(res.delT1Cost, 14.81);
   assertClose(res.ugT1Cost, 8.79);
-  assertClose(res.wffcCost, 0.46);
   assertClose(res.pucrfCost, 0.08);
   assertClose(res.basicCost, 24.61);
   assertClose(res.subtotal, 48.21);
@@ -265,13 +311,12 @@ test('Customer Row 20 (Std, 935 kWh, 31d) calculates all 3 tiers accurately', ()
   assert.strictEqual(res.delT1Usg, 197);
   assert.strictEqual(res.delT2Usg, 591);
   assert.strictEqual(res.delT3Usg, 147);
-  assertClose(res.delT1Cost, 36.25);
-  assertClose(res.delT2Cost, 162.73);
-  assertClose(res.delT3Cost, 40.48);
+  assertClose(res.delT1Cost, 37.42);
+  assertClose(res.delT2Cost, 166.22);
+  assertClose(res.delT3Cost, 41.35);
   assertClose(res.ugT1Cost, 22.20);
   assertClose(res.ugT2Cost, 66.61);
   assertClose(res.ugT3Cost, 16.57);
-  assertClose(res.wffcCost, 5.53);
   assertClose(res.pucrfCost, 0.94);
   assertClose(res.basicCost, 24.61);
   assertClose(res.subtotal, 374.98);
@@ -297,7 +342,6 @@ test('Customer Row 9 (Low/CARE, 550 kWh, 31d) applies WFFC exemption and PUCRF c
   assertClose(res.delT2Cost, 97.20);
   assertClose(res.ugT1Cost, 22.20);
   assertClose(res.ugT2Cost, 39.79);
-  assertClose(res.wffcCost, 0);
   assertClose(res.pucrfCost, 0.55);
   assertClose(res.basicCost, 9.98);
   assertClose(res.subtotal, 205.42);
@@ -327,7 +371,6 @@ test('Low + M (Lo-Med, 800 kWh, 31d) uses 1x med base, WFFC exemption, and 32.5%
   assertClose(res.delT2Cost, roundExcel(0.27535 * 92, 2));
   assertClose(res.ugT1Cost, roundExcel(0.11271 * 708, 2));
   assertClose(res.ugT2Cost, roundExcel(0.11271 * 92, 2));
-  assertClose(res.wffcCost, 0);
   assertClose(res.pucrfCost, 0.80);
   assertClose(res.basicCost, 9.98);
   const expectedSub = roundExcel(
@@ -356,7 +399,8 @@ test('Std + M, N, O (Medical Baseline) are WFFC-exempt while Std without Code pa
       prof,
       cfg
     );
-    assertClose(res.wffcCost, 0, 1e-9, `Std+${codes[i]} wffcCost`);
+    assertClose(blended.wffc, 0, 1e-9, `Std+${codes[i]} blended WFFC`);
+    assertClose(blended.del1, 0.18402, 1e-9, `Std+${codes[i]} Net DEL1`);
     const expectedSub = roundExcel(
       res.delT1Cost +
         res.delT2Cost +
@@ -387,20 +431,23 @@ test('FERA code F pays WFFC while medical FERA codes G, H, I are WFFC-exempt and
     cfg
   );
   assertClose(resF.basicCost, roundExcel(0.528 * 31, 2)); // 16.37
-  assertClose(resF.wffcCost, 3.25);
+  assertClose(resF.delT1Cost, 37.42);
+  assertClose(resF.delT2Cost, 99.28);
   assertClose(resF.pucrfCost, 0.55);
-  // Subtotal = 36.25 + 97.20 + 22.20 + 39.79 + 3.25 (WFFC included!) + 16.37 = 215.06
+  // Subtotal = 37.42 + 99.28 + 22.20 + 39.79 + 16.37 = 215.06 (WFFC bundled into Raw DEL)
   assertClose(resF.subtotal, 215.06);
   // Credit = -0.18 * (215.06 - 0.55) = -38.6118 -> -38.61
   assertClose(resF.credit, -38.61);
 
-  // Codes G, H, I verify 1x, 2x, 3x med base allowances, WFFC exemption, and 18% discount
+  // Codes G, H, I verify 1x, 2x, 3x med base allowances, Net DEL (WFFC exempt), and 18% discount
   const expectedAllowances = [708, 1220, 1731];
   const codes = ['G', 'H', 'I'];
   for (let i = 0; i < codes.length; i++) {
     const p = resolveCustomerProfile('Std', codes[i], 12 + i);
     assert.strictEqual(p.isWffcExempt, true, `Code ${codes[i]} should be WFFC-exempt`);
     const bl = computeBlendedRates(schedules, cfg, prevDay, currDay, p);
+    assertClose(bl.wffc, 0, 1e-9, `Code ${codes[i]} blended WFFC`);
+    assertClose(bl.del1, 0.18402, 1e-9, `Code ${codes[i]} Net DEL1`);
     const r = calculateCustomerRow(
       { prevRd: 0, prevDay, currRd: 2000, currDay, propertyBilling: '' },
       bl,
@@ -408,7 +455,6 @@ test('FERA code F pays WFFC while medical FERA codes G, H, I are WFFC-exempt and
       cfg
     );
     assert.strictEqual(r.delT1Allws, expectedAllowances[i], `Code ${codes[i]} DelT1Allws`);
-    assertClose(r.wffcCost, 0, 1e-9, `Code ${codes[i]} wffcCost`);
     const expectedSub = roundExcel(
       r.delT1Cost +
         r.delT2Cost +
@@ -453,13 +499,16 @@ test('processWorkbookData aggregates multi-month Summary chronologically and map
     ]
   });
 
-  assert.strictEqual(CUSTOMERS_HEADERS.length, 35);
+  assert.strictEqual(CUSTOMERS_HEADERS.length, 34);
+  assert.strictEqual(CUSTOMERS_HEADERS.indexOf('WFFC'), -1);
   assert.strictEqual(CUSTOMERS_HEADERS.indexOf('PUCRF'), -1);
+  assert.strictEqual(BLENDED_RATES_HEADERS.length, 21);
   assert.strictEqual(out.calculatedCustomerCount, 4);
   assert.strictEqual(out.monthCount, 3);
-  assert.strictEqual(out.customersCalc[0].length, 25);
+  assert.strictEqual(out.customersCalc[0].length, 24);
+  assert.strictEqual(out.blendedRows[0].length, 21);
 
-  // Per-space Property Billing populated in Customers AH and Difference in AI for Nov-2026 Space 1 & Space 8
+  // Per-space Property Billing populated in Customers AG and Difference in AH for Nov-2026 Space 1 & Space 8
   assertClose(out.customersPropertyBilling[1][0], 37.57);
   assertClose(out.customersPropertyBilling[2][0], 190.65);
   assertClose(out.customersDifference[1][0], roundExcel(51.60 - 37.57, 2));

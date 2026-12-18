@@ -79,7 +79,6 @@ var CUSTOMERS_HEADERS = [
   '$ UGT1',
   '$ UGT2',
   '$ UGT3',
-  'WFFC',
   'Basic',
   'Subtotal',
   'Care/FERA Credit',
@@ -113,15 +112,16 @@ var BLENDED_RATES_HEADERS = [
   'Days',
   'Type',
   'Code',
+  'WFFC Exempt',
   'Rate Schedule Used',
   'BL (Effective)',
-  'DEL1 (Net)',
-  'DEL2 (Net)',
-  'DEL3 (Net)',
+  'DEL1',
+  'DEL2',
+  'DEL3',
   'UG1',
   'UG2',
   'UG3',
-  'WFFC',
+  'WFFC (In DEL)',
   'CERS',
   'PUCRF',
   'BASIC',
@@ -638,7 +638,9 @@ function computeBlendedRates(rateSchedulesByType, config, prevDay, currDay, prof
     throw new Error('Internal blending error: segment days (' + daySum + ') !== totalDays (' + totalDays + ').');
   }
 
-  // Precompute segment-level derived values (medical baseline + net delivery rates).
+  // Precompute segment-level derived values:
+  // - Exempt accounts (Low, M/N/O, G/H/I): use Net DEL (Raw - WFFC) and WFFC = 0.
+  // - Non-exempt accounts (Std blank, F): use Raw DEL (WFFC included) and retain WFFC rate.
   var enriched = [];
   for (var e = 0; e < segments.length; e++) {
     var seg = segments[e];
@@ -648,13 +650,13 @@ function computeBlendedRates(rateSchedulesByType, config, prevDay, currDay, prof
       days: seg.days,
       effectiveDay: r.effectiveDay,
       effectiveBL: r.bl + profile.medMult * medBase,
-      netDel1: r.del1Raw - r.wffc,
-      netDel2: r.del2Raw - r.wffc,
-      netDel3: r.del3Raw - r.wffc,
+      del1: profile.isWffcExempt ? r.del1Raw - r.wffc : r.del1Raw,
+      del2: profile.isWffcExempt ? r.del2Raw - r.wffc : r.del2Raw,
+      del3: profile.isWffcExempt ? r.del3Raw - r.wffc : r.del3Raw,
       ug1: r.ug1,
       ug2: r.ug2,
       ug3: r.ug3,
-      wffc: r.wffc,
+      wffc: profile.isWffcExempt ? 0 : r.wffc,
       cers: r.cers,
       pucrf: r.pucrf,
       basic: r.basic,
@@ -666,11 +668,12 @@ function computeBlendedRates(rateSchedulesByType, config, prevDay, currDay, prof
   var p = config.rateBlendDecimals;
   var blended = {
     days: totalDays,
+    isWffcExempt: profile.isWffcExempt,
     scheduleLabel: '',
     effectiveBL: 0,
-    netDel1: 0,
-    netDel2: 0,
-    netDel3: 0,
+    del1: 0,
+    del2: 0,
+    del3: 0,
     ug1: 0,
     ug2: 0,
     ug3: 0,
@@ -684,9 +687,9 @@ function computeBlendedRates(rateSchedulesByType, config, prevDay, currDay, prof
 
   var fields = [
     'effectiveBL',
-    'netDel1',
-    'netDel2',
-    'netDel3',
+    'del1',
+    'del2',
+    'del3',
     'ug1',
     'ug2',
     'ug3',
@@ -741,9 +744,9 @@ function calculateCustomerRow(rowInput, blended, profile, config) {
   var delT2Usg = usg <= delT1Allws ? 0 : Math.min(usg - delT1Allws, delT2Allws);
   var delT3Usg = Math.max(0, usg - delT1Allws - delT2Allws);
 
-  var delT1Cost = roundExcel(blended.netDel1 * delT1Usg, cDec);
-  var delT2Cost = roundExcel(blended.netDel2 * delT2Usg, cDec);
-  var delT3Cost = roundExcel(blended.netDel3 * delT3Usg, cDec);
+  var delT1Cost = roundExcel(blended.del1 * delT1Usg, cDec);
+  var delT2Cost = roundExcel(blended.del2 * delT2Usg, cDec);
+  var delT3Cost = roundExcel(blended.del3 * delT3Usg, cDec);
 
   var ugT1Allws = roundExcel(blended.effectiveBL * (days * t1Mult), 0);
   var ugT1Usg = usg <= 0 ? 0 : Math.min(usg, ugT1Allws);
@@ -755,13 +758,13 @@ function calculateCustomerRow(rowInput, blended, profile, config) {
   var ugT2Cost = roundExcel(blended.ug2 * ugT2Usg, cDec);
   var ugT3Cost = roundExcel(blended.ug3 * ugT3Usg, cDec);
 
-  var wffcCost = profile.isWffcExempt ? 0 : roundExcel(blended.wffc * usg, cDec);
   var pucrfCost = roundExcel(blended.pucrf * usg, cDec);
   var basicCost = roundExcel(blended.basic * days, cDec);
 
-  // PUCRF is calculated in the background and NOT included in Subtotal because it is
-  // already embedded in tier rates; CARE (Low) and Medical Baseline (M, N, O, G, H, I)
-  // accounts are WFFC-exempt ($0.00), while non-medical Std and Fera (F) accounts pay WFFC.
+  // WFFC is included in blended DEL1-DEL3 for non-exempt accounts (Std blank, F) and
+  // excluded from DEL1-DEL3 for WFFC-exempt accounts (Low, M/N/O, G/H/I).
+  // PUCRF is calculated in the background and NOT added to Subtotal because it is
+  // already embedded in tier rates.
   var subtotal = roundExcel(
     delT1Cost +
       delT2Cost +
@@ -769,7 +772,6 @@ function calculateCustomerRow(rowInput, blended, profile, config) {
       ugT1Cost +
       ugT2Cost +
       ugT3Cost +
-      wffcCost +
       basicCost,
     cDec
   );
@@ -809,7 +811,6 @@ function calculateCustomerRow(rowInput, blended, profile, config) {
     ugT1Cost: ugT1Cost,
     ugT2Cost: ugT2Cost,
     ugT3Cost: ugT3Cost,
-    wffcCost: wffcCost,
     pucrfCost: pucrfCost,
     basicCost: basicCost,
     subtotal: subtotal,
@@ -905,9 +906,9 @@ function processWorkbookData(input) {
   var customerRows = input.customerRows || [];
   var cDec = config.currencyDecimals;
 
-  var customersCalc = [];            // Columns I:AG (25 cols)
-  var customersPropertyBilling = []; // Column AH (1 col)
-  var customersDifference = [];      // Column AI (1 col)
+  var customersCalc = [];            // Columns I:AF (24 cols)
+  var customersPropertyBilling = []; // Column AG (1 col)
+  var customersDifference = [];      // Column AH (1 col)
 
   var blendCache = {};
   var blendedAuditRecords = [];
@@ -935,8 +936,8 @@ function processWorkbookData(input) {
     var rowNum = i + 2;
 
     if (!row || isRowEmpty(row, 8)) {
-      customersCalc.push(createBlankArray(25));
-      customersPropertyBilling.push([row && row[33] !== undefined ? row[33] : '']);
+      customersCalc.push(createBlankArray(24));
+      customersPropertyBilling.push([row && row[32] !== undefined ? row[32] : '']);
       customersDifference.push(['']);
       continue;
     }
@@ -966,7 +967,7 @@ function processWorkbookData(input) {
       );
     }
 
-    var existingPropBilling = row.length > 33 ? row[33] : '';
+    var existingPropBilling = row.length > 32 ? row[32] : '';
     var spaceComposite = spaceKey !== '' ? monthInfo.label + '||' + spaceKey : '';
     var propBillingVal =
       spaceComposite && Object.prototype.hasOwnProperty.call(propAgg.spaceTotals, spaceComposite)
@@ -978,7 +979,8 @@ function processWorkbookData(input) {
       prevDay,
       currDay,
       profile.rateType,
-      profile.medMult
+      profile.medMult,
+      profile.isWffcExempt ? 'exempt' : 'std'
     ].join('|');
 
     var blended = blendCache[cacheKey];
@@ -1027,7 +1029,6 @@ function processWorkbookData(input) {
       res.ugT1Cost,
       res.ugT2Cost,
       res.ugT3Cost,
-      res.wffcCost,
       res.basicCost,
       res.subtotal,
       res.credit,
@@ -1065,11 +1066,12 @@ function processWorkbookData(input) {
       bl.days,
       rec.type,
       rec.code,
+      bl.isWffcExempt ? 'Yes' : 'No',
       bl.scheduleLabel,
       bl.effectiveBL,
-      bl.netDel1,
-      bl.netDel2,
-      bl.netDel3,
+      bl.del1,
+      bl.del2,
+      bl.del3,
       bl.ug1,
       bl.ug2,
       bl.ug3,
@@ -1284,9 +1286,9 @@ function runAllCalculations() {
     // Write calculated Customers blocks in batch.
     if (customerRows.length > 0) {
       var numCustRows = customerRows.length;
-      customersSheet.getRange(2, 9, numCustRows, 25).setValues(result.customersCalc);
-      customersSheet.getRange(2, 34, numCustRows, 1).setValues(result.customersPropertyBilling);
-      customersSheet.getRange(2, 35, numCustRows, 1).setValues(result.customersDifference);
+      customersSheet.getRange(2, 9, numCustRows, 24).setValues(result.customersCalc);
+      customersSheet.getRange(2, 33, numCustRows, 1).setValues(result.customersPropertyBilling);
+      customersSheet.getRange(2, 34, numCustRows, 1).setValues(result.customersDifference);
 
       applyCustomerRowFormats_(customersSheet, numCustRows);
     }
@@ -1465,11 +1467,11 @@ function formatCustomersSkeleton_(sheet) {
   var headerRange = sheet.getRange(1, 1, 1, CUSTOMERS_HEADERS.length);
   headerRange.setValues([CUSTOMERS_HEADERS]);
 
-  // Input headers (A:H, AH) in slate blue; calculated headers (I:AG, AI) in dark navy.
+  // Input headers (A:H, AG) in slate blue; calculated headers (I:AF, AH) in dark navy.
   styleHeaderRow_(sheet.getRange(1, 1, 1, 8), '#2F5597', '#FFFFFF');
-  styleHeaderRow_(sheet.getRange(1, 9, 1, 25), '#1B365D', '#FFFFFF');
-  styleHeaderRow_(sheet.getRange(1, 34, 1, 1), '#2F5597', '#FFFFFF');
-  styleHeaderRow_(sheet.getRange(1, 35, 1, 1), '#1B365D', '#FFFFFF');
+  styleHeaderRow_(sheet.getRange(1, 9, 1, 24), '#1B365D', '#FFFFFF');
+  styleHeaderRow_(sheet.getRange(1, 33, 1, 1), '#2F5597', '#FFFFFF');
+  styleHeaderRow_(sheet.getRange(1, 34, 1, 1), '#1B365D', '#FFFFFF');
 
   sheet.setRowHeight(1, 28);
   sheet.setFrozenRows(1);
@@ -1498,7 +1500,7 @@ function applyCustomerRowFormats_(sheet, numRows) {
   sheet.getRange(2, 9, numRows, 7).setNumberFormat('#,##0');
   sheet.getRange(2, 16, numRows, 3).setNumberFormat('$#,##0.00');
   sheet.getRange(2, 19, numRows, 5).setNumberFormat('#,##0');
-  sheet.getRange(2, 24, numRows, 12).setNumberFormat('$#,##0.00');
+  sheet.getRange(2, 24, numRows, 11).setNumberFormat('$#,##0.00');
 }
 
 function formatRatesSkeleton_(sheet) {
@@ -1562,23 +1564,30 @@ function formatPropertyBilledSkeleton_(sheet) {
 }
 
 function formatBlendedRatesSkeleton_(sheet) {
+  if (sheet.getLastColumn() > BLENDED_RATES_HEADERS.length) {
+    sheet
+      .getRange(1, BLENDED_RATES_HEADERS.length + 1, sheet.getMaxRows(), sheet.getLastColumn() - BLENDED_RATES_HEADERS.length)
+      .clear();
+  }
   var headerRange = sheet.getRange(1, 1, 1, BLENDED_RATES_HEADERS.length);
   headerRange.setValues([BLENDED_RATES_HEADERS]);
   styleHeaderRow_(headerRange, '#1B365D', '#FFFFFF');
   sheet.setRowHeight(1, 28);
   sheet.setFrozenRows(1);
-  sheet.setColumnWidth(7, 240);
+  sheet.setColumnWidth(7, 100);
+  sheet.setColumnWidth(8, 240);
 }
 
 function writeBlendedRatesSheet_(sheet, rows) {
   formatBlendedRatesSkeleton_(sheet);
-  clearBodyRows_(sheet, BLENDED_RATES_HEADERS.length);
+  clearBodyRows_(sheet, Math.max(sheet.getLastColumn(), BLENDED_RATES_HEADERS.length));
   if (!rows || !rows.length) return;
 
   var range = sheet.getRange(2, 1, rows.length, BLENDED_RATES_HEADERS.length);
   range.setValues(rows);
   sheet.getRange(2, 4, rows.length, 1).setNumberFormat('#,##0');
-  sheet.getRange(2, 8, rows.length, 13).setNumberFormat('0.00000');
+  sheet.getRange(2, 7, rows.length, 1).setHorizontalAlignment('center');
+  sheet.getRange(2, 9, rows.length, 13).setNumberFormat('0.00000');
 }
 
 function writeSummarySheet_(sheet, rows) {
